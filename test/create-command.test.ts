@@ -204,6 +204,13 @@ describe('create command', () => {
           preflight: async () => ({ account, templates: [template] }),
           confirmPrepare: async () => true,
           runner: async (command, args, runOptions) => {
+            if (process.platform === 'win32' && args[1] === 'saavo:init') {
+              const temp = join(destination, '.wrangler', 'tmp');
+              expect(runOptions?.env).toEqual({ TEMP: temp, TMP: temp });
+              expect(await readdir(temp)).toEqual([]);
+            } else {
+              expect(runOptions?.env).toBeUndefined();
+            }
             commands.push({
               command,
               args,

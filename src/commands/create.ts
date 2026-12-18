@@ -1,4 +1,4 @@
-import { access } from 'node:fs/promises';
+import { access, mkdir } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import * as clack from '@clack/prompts';
 import {
@@ -153,13 +153,26 @@ async function defaultPrepareLocalDevelopment(
     );
   }
 
+  // workerd may be unable to create Miniflare stores in the Windows temp folder.
+  const temp = join(destination, '.wrangler', 'tmp');
+  const windows = process.platform === 'win32';
+  if (windows) await mkdir(temp, { recursive: true });
   const initialized = await runner('npm', ['run', 'saavo:init'], {
     cwd: destination,
     interactive: true,
+    ...(windows ? { env: { TEMP: temp, TMP: temp } } : {}),
   });
   if (initialized.exitCode !== 0) {
-    throw new Error('Local development initialization failed while running npm run saavo:init.');
+    throw new InitializationError('Local development initialization failed while running npm run saavo:init.');
   }
+}
+
+class InitializationError extends Error {}
+
+function windowsRuntimeHint(): string {
+  return process.platform === 'win32'
+    ? '\n\nIf workerd reports Access is denied, run this in PowerShell from the project directory before retrying:\n$env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force .wrangler/tmp).FullName'
+    : '';
 }
 
 function displayDestination(destination: string, cwd: string): string {
@@ -263,16 +276,18 @@ export async function createProject(
         shownDestination,
         installCommand,
         localDevelopmentPrepared,
-      ),
+      ) + windowsRuntimeHint(),
       'Next steps',
     );
     return { destination, template, localDevelopmentPrepared };
   } catch (error) {
     if (projectCommitted) {
       const shownDestination = displayDestination(destination, cwd);
-      const installCommand = await dependencyInstallCommand(destination);
+      const install = error instanceof InitializationError
+        ? ''
+        : `npm ${await dependencyInstallCommand(destination)}\n`;
       clack.note(
-        `The extracted project was preserved. Fix the error, then run:\n\ncd "${shownDestination}"\nnpm ${installCommand}\nnpm run saavo:init\nnpm run dev`,
+        `The extracted project was preserved. Fix the error, then run:\n\ncd "${shownDestination}"\n${install}npm run saavo:init\nnpm run dev` + windowsRuntimeHint(),
         'Resume setup',
       );
     } else {
